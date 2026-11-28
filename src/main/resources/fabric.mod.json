@@ -13,7 +13,7 @@
 	},
 	"license": "GPL-3.0",
 	"icon": "assets/hd-screenshot/icon.png",
-	"environment": "*",
+	"environment": "client",
 	"entrypoints": {
 		"main": [
 			"me.hua.hdscreenshot.HDScreenshot"

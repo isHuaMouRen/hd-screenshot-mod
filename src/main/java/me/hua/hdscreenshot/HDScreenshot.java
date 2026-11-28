@@ -1,7 +1,7 @@
 package me.hua.hdscreenshot;
 
+import me.hua.hdscreenshot.utils.CommandRegister;
 import net.fabricmc.api.ModInitializer;
-
 import net.minecraft.resources.Identifier;
 
 import org.slf4j.Logger;
@@ -25,6 +25,7 @@ public class HDScreenshot implements ModInitializer {
 
 
 		//initializing...
+		CommandRegister.register();
 		LOGGER.info("HDScreenshot initialize completed.");
 	}
 
