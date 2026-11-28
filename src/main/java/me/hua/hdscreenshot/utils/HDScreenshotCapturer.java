@@ -29,7 +29,7 @@ public final class HDScreenshotCapturer {
 	private static final int MAX_DIMENSION = 16_384;
 	private static final long MAX_PIXEL_COUNT = 64_000_000L;
 	private static final int MAX_FREEZE_WAIT_TICKS = 100;
-	private static final DateTimeFormatter FILE_TIMESTAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
+	private static final DateTimeFormatter FILE_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss.SSS");
 
 	private static Capture activeCapture;
 
@@ -70,9 +70,9 @@ public final class HDScreenshotCapturer {
 		int tileWidth = target.width;
 		int tileHeight = target.height;
 		if (tileWidth <= 0 || tileHeight <= 0 || width < tileWidth || height < tileHeight
-			|| width > MAX_DIMENSION || height > MAX_DIMENSION || (long) width * height > MAX_PIXEL_COUNT) {
+				|| width > MAX_DIMENSION || height > MAX_DIMENSION || (long) width * height > MAX_PIXEL_COUNT) {
 			feedback.accept(Component.literal(
-				"Image must be at least the framebuffer size and no larger than 16,384 px per side or 64 million pixels."
+					"Image must be at least the framebuffer size and no larger than 16,384 px per side or 64 million pixels."
 			));
 			return 0;
 		}
@@ -97,11 +97,10 @@ public final class HDScreenshotCapturer {
 		}
 
 		Capture capture = new Capture(client, client.level, width, height, tileWidth, tileHeight,
-			image, outputPath, feedback);
+				image, outputPath, feedback);
 		activeCapture = capture;
 		tryFreezeIntegratedServer(capture);
-		feedback.accept(Component.literal("Capturing " + width + "x" + height
-			+ " HD screenshot with the camera locked. Permitted singleplayer tick-freeze commands will be used if available."));
+		feedback.accept(Component.literal("Capturing " + width + "x" + height + " HD Screenshot"));
 		return 1;
 	}
 
@@ -139,7 +138,7 @@ public final class HDScreenshotCapturer {
 
 		CameraRenderState camera = renderState.levelRenderState.cameraRenderState;
 		if (camera == null || camera.pos == null || camera.orientation == null
-			|| camera.projectionMatrix == null || camera.viewRotationMatrix == null) {
+				|| camera.projectionMatrix == null || camera.viewRotationMatrix == null) {
 			return;
 		}
 
@@ -155,11 +154,11 @@ public final class HDScreenshotCapturer {
 		float horizontalScale = (float) capture.width / capture.tileWidth;
 		float verticalScale = (float) capture.height / capture.tileHeight;
 		Matrix4f crop = new Matrix4f()
-			.identity()
-			.m00(horizontalScale)
-			.m11(verticalScale)
-			.m30(horizontalScale - 2 * tileColumn - 1)
-			.m31(2 * tileRow + 1 - verticalScale);
+				.identity()
+				.m00(horizontalScale)
+				.m11(verticalScale)
+				.m30(horizontalScale - 2 * tileColumn - 1)
+				.m31(2 * tileRow + 1 - verticalScale);
 		camera.projectionMatrix.mulLocal(crop);
 		capture.preparedThisFrame = true;
 	}
@@ -174,7 +173,7 @@ public final class HDScreenshotCapturer {
 		capture.awaitingReadback = true;
 		try {
 			Screenshot.takeScreenshot(renderer.mainRenderTarget(), image ->
-				capture.client.execute(() -> completeTile(capture, image))
+					capture.client.execute(() -> completeTile(capture, image))
 			);
 		} catch (RuntimeException exception) {
 			HDScreenshot.LOGGER.error("Failed to read an HD screenshot tile.", exception);
@@ -207,7 +206,7 @@ public final class HDScreenshotCapturer {
 			int copyWidth = Math.min(capture.tileWidth, capture.width - destinationX);
 			int copyHeight = Math.min(capture.tileHeight, capture.height - destinationY);
 			tile.copyRect(capture.image, 0, 0,
-				destinationX, destinationY, copyWidth, copyHeight, false, false);
+					destinationX, destinationY, copyWidth, copyHeight, false, false);
 			capture.tileIndex++;
 			capture.awaitingReadback = false;
 
@@ -265,7 +264,7 @@ public final class HDScreenshotCapturer {
 		capture.issuedTickFreeze = false;
 		ClientPacketListener connection = capture.client.getConnection();
 		if (capture.client.level == capture.level && connection == capture.freezeConnection
-			&& connection != null && hasTickCommand(connection)) {
+				&& connection != null && hasTickCommand(connection)) {
 			connection.sendCommand("tick unfreeze");
 		} else {
 			String message = "Could not restore the integrated server tick state after HD screenshot capture.";
@@ -277,8 +276,8 @@ public final class HDScreenshotCapturer {
 	private static boolean hasTickCommand(ClientPacketListener connection) {
 		var tickCommand = connection.getCommands().getRoot().getChild("tick");
 		return tickCommand != null
-			&& tickCommand.getChild("freeze") != null
-			&& tickCommand.getChild("unfreeze") != null;
+				&& tickCommand.getChild("freeze") != null
+				&& tickCommand.getChild("unfreeze") != null;
 	}
 
 	private static void saveImage(Capture capture) {
@@ -288,12 +287,12 @@ public final class HDScreenshotCapturer {
 				capture.image.writeToFile(capture.outputPath);
 				HDScreenshot.LOGGER.info("Saved HD screenshot to {}", capture.outputPath);
 				capture.client.execute(() ->
-					capture.feedback.accept(Component.literal("HD screenshot saved to " + capture.outputPath))
+						capture.feedback.accept(Component.literal("HD screenshot saved to " + capture.outputPath))
 				);
 			} catch (IOException exception) {
 				HDScreenshot.LOGGER.error("Could not save HD screenshot to {}.", capture.outputPath, exception);
 				capture.client.execute(() ->
-					capture.feedback.accept(Component.literal("Could not save HD screenshot. See the game log for details."))
+						capture.feedback.accept(Component.literal("Could not save HD screenshot. See the game log for details."))
 				);
 			} finally {
 				capture.image.close();

@@ -14,6 +14,7 @@ public class CommandRegister {
 		ClientTickEvents.END_CLIENT_TICK.register(HDScreenshotCapturer::tick);
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
 			dispatcher.register(LiteralArgumentBuilder.<FabricClientCommandSource>literal("hdscreenshot")
+
 					.then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("size")
 							.then(RequiredArgumentBuilder.<FabricClientCommandSource, Integer>argument(
 											"width", IntegerArgumentType.integer(1, 16_384))
@@ -25,6 +26,7 @@ public class CommandRegister {
 													IntegerArgumentType.getInteger(context, "height"),
 													context.getSource()::sendFeedback
 											)))))
+
 					.then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("times")
 							.then(RequiredArgumentBuilder.<FabricClientCommandSource, Integer>argument(
 											"scale", IntegerArgumentType.integer(2, 8))
@@ -33,6 +35,7 @@ public class CommandRegister {
 											IntegerArgumentType.getInteger(context, "scale"),
 											context.getSource()::sendFeedback
 									))))
+
 					.executes(context -> {
 						context.getSource().sendFeedback(
 								Component.literal("Usage: /hdscreenshot size <width> <height> | times <scale>")
