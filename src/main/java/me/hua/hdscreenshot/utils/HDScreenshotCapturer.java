@@ -19,19 +19,25 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 public final class HDScreenshotCapturer {
-	private static final int MAX_DIMENSION = 16_384;
-	private static final long MAX_PIXEL_COUNT = 64_000_000L;
+	private static final long MEBIBYTE = 1024L * 1024L;
+	private static final long MINIMUM_SYSTEM_RESERVE = 512L * MEBIBYTE;
+	private static final long MINIMUM_HEAP_RESERVE = 128L * MEBIBYTE;
+	private static final long MINIMUM_ENCODER_RESERVE = 64L * MEBIBYTE;
 	private static final int MAX_FREEZE_WAIT_TICKS = 100;
 	private static final DateTimeFormatter FILE_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss.SSS");
 
 	private static Capture activeCapture;
+	private static volatile double averageTileMillis;
+	private static volatile double averageWriteBytesPerSecond;
 
 	private HDScreenshotCapturer() {
 	}
@@ -41,15 +47,15 @@ public final class HDScreenshotCapturer {
 	}
 
 	public static int captureTimes(Minecraft client, int scale, Consumer<Component> feedback) {
-		if (scale < 2 || scale > 8) {
-			feedback.accept(Component.literal("Scale must be between 2 and 8."));
+		if (scale < 2) {
+			feedback.accept(Component.literal("Scale must be at least 2."));
 			return 0;
 		}
 
 		RenderTarget target = client.gameRenderer.mainRenderTarget();
 		long width = (long) target.width * scale;
 		long height = (long) target.height * scale;
-		if (width > Integer.MAX_VALUE || height > Integer.MAX_VALUE) {
+		if (width > Integer.MAX_VALUE || height > Integer.MAX_VALUE || width <= 0 || height <= 0) {
 			feedback.accept(Component.literal("Requested image is too large."));
 			return 0;
 		}
@@ -69,17 +75,32 @@ public final class HDScreenshotCapturer {
 		RenderTarget target = client.gameRenderer.mainRenderTarget();
 		int tileWidth = target.width;
 		int tileHeight = target.height;
-		if (tileWidth <= 0 || tileHeight <= 0 || width < tileWidth || height < tileHeight
-				|| width > MAX_DIMENSION || height > MAX_DIMENSION || (long) width * height > MAX_PIXEL_COUNT) {
-			feedback.accept(Component.literal(
-					"Image must be at least the framebuffer size and no larger than 16,384 px per side or 64 million pixels."
-			));
+		if (tileWidth <= 0 || tileHeight <= 0 || width < tileWidth || height < tileHeight) {
+			feedback.accept(Component.literal("Image dimensions must be at least the framebuffer size."));
+			return 0;
+		}
+
+		CaptureEstimate estimate;
+		try {
+			estimate = estimateCapture(client, width, height, tileWidth, tileHeight, target);
+		} catch (ArithmeticException exception) {
+			feedback.accept(Component.literal("Requested image is too large to estimate safely."));
+			return 0;
+		}
+
+		if (!estimate.safeToStart) {
+			feedback.accept(Component.literal(formatEstimate(estimate, width, height)
+					+ " Capture cancelled to preserve system and Java heap memory."));
 			return 0;
 		}
 
 		NativeImage image;
 		try {
 			image = new NativeImage(width, height, false);
+		} catch (OutOfMemoryError error) {
+			HDScreenshot.LOGGER.error("Native memory allocation failed for the HD screenshot.", error);
+			feedback.accept(Component.literal("Capture cancelled: image allocation failed despite the memory estimate."));
+			return 0;
 		} catch (RuntimeException exception) {
 			HDScreenshot.LOGGER.error("Could not allocate the HD screenshot image.", exception);
 			feedback.accept(Component.literal("Could not allocate the HD screenshot image."));
@@ -97,11 +118,94 @@ public final class HDScreenshotCapturer {
 		}
 
 		Capture capture = new Capture(client, client.level, width, height, tileWidth, tileHeight,
-				image, outputPath, feedback);
+				image, outputPath, feedback, estimate);
 		activeCapture = capture;
 		tryFreezeIntegratedServer(capture);
-		feedback.accept(Component.literal("Capturing " + width + "x" + height + " HD Screenshot"));
+		feedback.accept(Component.literal(formatEstimate(estimate, width, height) + " Capture started."));
 		return 1;
+	}
+
+	private static CaptureEstimate estimateCapture(Minecraft client, int width, int height,
+												   int tileWidth, int tileHeight, RenderTarget target) {
+		long pixelCount = Math.multiplyExact((long) width, height);
+		long outputBytes = Math.multiplyExact(pixelCount, 4L);
+		long tilePixels = Math.multiplyExact((long) tileWidth, tileHeight);
+		long tileImageBytes = Math.multiplyExact(tilePixels, 4L);
+		int readbackBytesPerPixel = target.getColorTexture() == null
+				? 4
+				: Math.max(4, target.getColorTexture().getFormat().blockSize());
+		long readbackBytes = Math.multiplyExact(tilePixels, readbackBytesPerPixel);
+		long encoderReserve = Math.max(MINIMUM_ENCODER_RESERVE, outputBytes / 4);
+		long peakBytes = Math.addExact(Math.addExact(outputBytes, encoderReserve),
+				Math.addExact(tileImageBytes, readbackBytes));
+
+		long tileColumns = ((long) width + tileWidth - 1) / tileWidth;
+		long tileRows = ((long) height + tileHeight - 1) / tileHeight;
+		long tileCount = Math.multiplyExact(tileColumns, tileRows);
+		double tileMillis = averageTileMillis;
+		if (tileMillis <= 0) {
+			tileMillis = Math.max(50.0, 1000.0 / Math.max(1, client.getFps()));
+		}
+		double writeRate = averageWriteBytesPerSecond > 0
+				? averageWriteBytesPerSecond
+				: 25.0 * MEBIBYTE;
+		double estimatedMillis = tileCount * tileMillis + outputBytes / writeRate * 1000.0;
+
+		long availableSystemBytes = -1;
+		var operatingSystem = ManagementFactory.getOperatingSystemMXBean();
+		if (operatingSystem instanceof com.sun.management.OperatingSystemMXBean memoryBean) {
+			availableSystemBytes = memoryBean.getFreeMemorySize();
+		}
+		long systemReserve = availableSystemBytes < 0
+				? 0
+				: Math.max(MINIMUM_SYSTEM_RESERVE, availableSystemBytes / 5);
+		long availableHeapBytes = availableHeapBytes();
+		boolean safeToStart = availableSystemBytes > systemReserve
+				&& peakBytes <= availableSystemBytes - systemReserve
+				&& availableHeapBytes >= MINIMUM_HEAP_RESERVE;
+
+		return new CaptureEstimate(peakBytes, outputBytes, availableSystemBytes, systemReserve,
+				availableHeapBytes, tileCount, estimatedMillis, safeToStart);
+	}
+
+	private static long availableHeapBytes() {
+		Runtime runtime = Runtime.getRuntime();
+		long usedHeapBytes = runtime.totalMemory() - runtime.freeMemory();
+		return Math.max(0, runtime.maxMemory() - usedHeapBytes);
+	}
+
+	private static String formatEstimate(CaptureEstimate estimate, int width, int height) {
+		String availableMemory = estimate.availableSystemBytes < 0
+				? "unavailable"
+				: formatBytes(estimate.availableSystemBytes);
+		return String.format(Locale.ROOT,
+				"HD screenshot %dx%d; %d tiles; estimated peak memory %s; available system memory %s; safety reserve %s; available Java heap %s; estimated time %s.",
+				width, height, estimate.tileCount, formatBytes(estimate.peakBytes),
+				availableMemory, formatBytes(estimate.systemReserveBytes), formatBytes(estimate.availableHeapBytes),
+				formatDuration(estimate.estimatedMillis));
+	}
+
+	private static String formatBytes(long bytes) {
+		return String.format(Locale.ROOT, "%.1f MiB", bytes / (double) MEBIBYTE);
+	}
+
+	private static String formatDuration(double millis) {
+		long seconds = Math.max(1, (long) Math.ceil(millis / 1000.0));
+		if (seconds < 60) {
+			return seconds + " s";
+		}
+		return seconds / 60 + " min " + seconds % 60 + " s";
+	}
+
+	private static void recordTileStart(Capture capture) {
+		long now = System.nanoTime();
+		if (capture.lastTileStartNanos != 0) {
+			double sampleMillis = (now - capture.lastTileStartNanos) / 1_000_000.0;
+			averageTileMillis = averageTileMillis == 0
+					? sampleMillis
+					: averageTileMillis * 0.75 + sampleMillis * 0.25;
+		}
+		capture.lastTileStartNanos = now;
 	}
 
 	public static boolean shouldHideRepeatedHud() {
@@ -149,8 +253,8 @@ public final class HDScreenshotCapturer {
 		}
 		capture.lockedCamera.apply(camera);
 
-		int tileColumn = capture.tileIndex % capture.tileColumns;
-		int tileRow = capture.tileIndex / capture.tileColumns;
+		long tileColumn = capture.tileIndex % capture.tileColumns;
+		long tileRow = capture.tileIndex / capture.tileColumns;
 		float horizontalScale = (float) capture.width / capture.tileWidth;
 		float verticalScale = (float) capture.height / capture.tileHeight;
 		Matrix4f crop = new Matrix4f()
@@ -171,10 +275,14 @@ public final class HDScreenshotCapturer {
 
 		capture.preparedThisFrame = false;
 		capture.awaitingReadback = true;
+		recordTileStart(capture);
 		try {
 			Screenshot.takeScreenshot(renderer.mainRenderTarget(), image ->
 					capture.client.execute(() -> completeTile(capture, image))
 			);
+		} catch (OutOfMemoryError error) {
+			HDScreenshot.LOGGER.error("Insufficient memory while reading an HD screenshot tile.", error);
+			cancel(capture, "HD screenshot cancelled: insufficient memory to read a tile.");
 		} catch (RuntimeException exception) {
 			HDScreenshot.LOGGER.error("Failed to read an HD screenshot tile.", exception);
 			cancel(capture, "HD screenshot failed while reading a tile.");
@@ -199,10 +307,10 @@ public final class HDScreenshotCapturer {
 				return;
 			}
 
-			int tileColumn = capture.tileIndex % capture.tileColumns;
-			int tileRow = capture.tileIndex / capture.tileColumns;
-			int destinationX = tileColumn * capture.tileWidth;
-			int destinationY = tileRow * capture.tileHeight;
+			long tileColumn = capture.tileIndex % capture.tileColumns;
+			long tileRow = capture.tileIndex / capture.tileColumns;
+			int destinationX = Math.toIntExact(tileColumn * capture.tileWidth);
+			int destinationY = Math.toIntExact(tileRow * capture.tileHeight);
 			int copyWidth = Math.min(capture.tileWidth, capture.width - destinationX);
 			int copyHeight = Math.min(capture.tileHeight, capture.height - destinationY);
 			tile.copyRect(capture.image, 0, 0,
@@ -210,7 +318,7 @@ public final class HDScreenshotCapturer {
 			capture.tileIndex++;
 			capture.awaitingReadback = false;
 
-			if (capture.tileIndex == capture.tileColumns * capture.tileRows) {
+			if (capture.tileIndex == capture.tileCount) {
 				activeCapture = null;
 				releaseTickFreeze(capture);
 				saveImage(capture);
@@ -281,23 +389,46 @@ public final class HDScreenshotCapturer {
 	}
 
 	private static void saveImage(Capture capture) {
-		Thread.startVirtualThread(() -> {
-			try {
-				Files.createDirectories(capture.outputPath.getParent());
-				capture.image.writeToFile(capture.outputPath);
-				HDScreenshot.LOGGER.info("Saved HD screenshot to {}", capture.outputPath);
-				capture.client.execute(() ->
-						capture.feedback.accept(Component.literal("HD screenshot saved to " + capture.outputPath))
-				);
-			} catch (IOException exception) {
-				HDScreenshot.LOGGER.error("Could not save HD screenshot to {}.", capture.outputPath, exception);
-				capture.client.execute(() ->
-						capture.feedback.accept(Component.literal("Could not save HD screenshot. See the game log for details."))
-				);
-			} finally {
-				capture.image.close();
-			}
-		});
+		try {
+			Thread.startVirtualThread(() -> {
+				long startedAt = System.nanoTime();
+				try {
+					Files.createDirectories(capture.outputPath.getParent());
+					capture.image.writeToFile(capture.outputPath);
+					recordWriteSpeed(capture.outputBytes, System.nanoTime() - startedAt);
+					HDScreenshot.LOGGER.info("Saved HD screenshot to {}", capture.outputPath);
+					capture.client.execute(() ->
+							capture.feedback.accept(Component.literal("HD screenshot saved to " + capture.outputPath))
+					);
+				} catch (OutOfMemoryError error) {
+					HDScreenshot.LOGGER.error("Insufficient memory while encoding HD screenshot {}.", capture.outputPath, error);
+					capture.client.execute(() ->
+							capture.feedback.accept(Component.literal("Could not encode HD screenshot: insufficient memory."))
+					);
+				} catch (IOException exception) {
+					HDScreenshot.LOGGER.error("Could not save HD screenshot to {}.", capture.outputPath, exception);
+					capture.client.execute(() ->
+							capture.feedback.accept(Component.literal("Could not save HD screenshot. See the game log for details."))
+					);
+				} finally {
+					capture.image.close();
+				}
+			});
+		} catch (OutOfMemoryError error) {
+			capture.image.close();
+			HDScreenshot.LOGGER.error("Could not start the HD screenshot encoder.", error);
+			feedback(capture, "Could not encode HD screenshot: insufficient memory to start the encoder.");
+		}
+	}
+
+	private static void recordWriteSpeed(long outputBytes, long elapsedNanos) {
+		if (elapsedNanos <= 0) {
+			return;
+		}
+		double sampleBytesPerSecond = outputBytes * 1_000_000_000.0 / elapsedNanos;
+		averageWriteBytesPerSecond = averageWriteBytesPerSecond == 0
+				? sampleBytesPerSecond
+				: averageWriteBytesPerSecond * 0.75 + sampleBytesPerSecond * 0.25;
 	}
 
 	private static Path createOutputPath(Path gameDirectory) {
@@ -332,12 +463,14 @@ public final class HDScreenshotCapturer {
 		private final int height;
 		private final int tileWidth;
 		private final int tileHeight;
-		private final int tileColumns;
-		private final int tileRows;
+		private final long tileColumns;
+		private final long tileCount;
 		private final NativeImage image;
 		private final Path outputPath;
 		private final Consumer<Component> feedback;
-		private int tileIndex;
+		private final long outputBytes;
+		private long tileIndex;
+		private long lastTileStartNanos;
 		private int freezeWaitTicks;
 		private boolean awaitingReadback;
 		private boolean preparedThisFrame;
@@ -349,19 +482,26 @@ public final class HDScreenshotCapturer {
 		private CameraSnapshot frameCamera;
 
 		private Capture(Minecraft client, ClientLevel level, int width, int height, int tileWidth, int tileHeight,
-						NativeImage image, Path outputPath, Consumer<Component> feedback) {
+						NativeImage image, Path outputPath, Consumer<Component> feedback, CaptureEstimate estimate) {
 			this.client = client;
 			this.level = level;
 			this.width = width;
 			this.height = height;
 			this.tileWidth = tileWidth;
 			this.tileHeight = tileHeight;
-			this.tileColumns = (width + tileWidth - 1) / tileWidth;
-			this.tileRows = (height + tileHeight - 1) / tileHeight;
+			this.tileColumns = ((long) width + tileWidth - 1) / tileWidth;
+			long tileRows = ((long) height + tileHeight - 1) / tileHeight;
+			this.tileCount = Math.multiplyExact(tileColumns, tileRows);
 			this.image = image;
 			this.outputPath = outputPath;
 			this.feedback = feedback;
+			this.outputBytes = estimate.outputBytes;
 		}
+	}
+
+	private record CaptureEstimate(long peakBytes, long outputBytes, long availableSystemBytes,
+								   long systemReserveBytes, long availableHeapBytes, long tileCount,
+								   double estimatedMillis, boolean safeToStart) {
 	}
 
 	private static final class CameraSnapshot {

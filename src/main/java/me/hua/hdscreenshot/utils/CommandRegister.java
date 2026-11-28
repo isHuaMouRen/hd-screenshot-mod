@@ -14,9 +14,9 @@ public class CommandRegister {
 
 					.then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("size")
 							.then(RequiredArgumentBuilder.<FabricClientCommandSource, Integer>argument(
-											"width", IntegerArgumentType.integer(1, 16_384))
+											"width", IntegerArgumentType.integer(1))
 									.then(RequiredArgumentBuilder.<FabricClientCommandSource, Integer>argument(
-													"height", IntegerArgumentType.integer(1, 16_384))
+													"height", IntegerArgumentType.integer(1))
 											.executes(context -> HDScreenshotCapturer.captureSize(
 													context.getSource().getClient(),
 													IntegerArgumentType.getInteger(context, "width"),
@@ -26,7 +26,7 @@ public class CommandRegister {
 
 					.then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("times")
 							.then(RequiredArgumentBuilder.<FabricClientCommandSource, Integer>argument(
-											"scale", IntegerArgumentType.integer(2, 8))
+											"scale", IntegerArgumentType.integer(2))
 									.executes(context -> HDScreenshotCapturer.captureTimes(
 											context.getSource().getClient(),
 											IntegerArgumentType.getInteger(context, "scale"),
