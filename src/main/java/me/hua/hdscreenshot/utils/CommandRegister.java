@@ -5,13 +5,10 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.network.chat.Component;
 
 public class CommandRegister {
-
 	public static void register() {
-		ClientTickEvents.END_CLIENT_TICK.register(HDScreenshotCapturer::tick);
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
 			dispatcher.register(LiteralArgumentBuilder.<FabricClientCommandSource>literal("hdscreenshot")
 

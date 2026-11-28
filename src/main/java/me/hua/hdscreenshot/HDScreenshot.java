@@ -1,6 +1,7 @@
 package me.hua.hdscreenshot;
 
 import me.hua.hdscreenshot.utils.CommandRegister;
+import me.hua.hdscreenshot.utils.HotkeyRegister;
 import net.fabricmc.api.ModInitializer;
 import net.minecraft.resources.Identifier;
 
@@ -26,6 +27,7 @@ public class HDScreenshot implements ModInitializer {
 
 		//initializing...
 		CommandRegister.register();
+		HotkeyRegister.register();
 		LOGGER.info("HDScreenshot initialize completed.");
 	}
 
