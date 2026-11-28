@@ -3,15 +3,15 @@
 	"id": "hd-screenshot",
 	"version": "${version}",
 	"name": "HD Screenshot",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "Capture a screenshot that is much larger than the screen size.",
 	"authors": [
-		"Me!"
+		"HuaMouRen"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
+		"homepage": "https://modrinth.com/project/hd-screenshot",
 		"sources": "https://github.com/FabricMC/fabric-example-mod"
 	},
-	"license": "CC0-1.0",
+	"license": "GPL-3.0",
 	"icon": "assets/hd-screenshot/icon.png",
 	"environment": "*",
 	"entrypoints": {
