@@ -206,8 +206,8 @@ public final class HDScreenshotCapturer {
 			int destinationY = tileRow * capture.tileHeight;
 			int copyWidth = Math.min(capture.tileWidth, capture.width - destinationX);
 			int copyHeight = Math.min(capture.tileHeight, capture.height - destinationY);
-			capture.image.copyRect(tile, destinationX, destinationY,
-				0, 0, copyWidth, copyHeight, false, false);
+			tile.copyRect(capture.image, 0, 0,
+				destinationX, destinationY, copyWidth, copyHeight, false, false);
 			capture.tileIndex++;
 			capture.awaitingReadback = false;
 
